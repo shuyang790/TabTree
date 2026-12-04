@@ -318,9 +318,6 @@ button:focus-visible {
 
 .pinned-track .tree-row.pinned-row {
   flex: 0 0 auto;
-  width: 28px;
-  min-width: 28px;
-  min-height: 28px;
   justify-content: center;
 }
 
@@ -348,7 +345,7 @@ button:focus-visible {
   grid-template-columns: 18px 1fr auto;
 }
 
-.tree-root.hide-favicons .tree-row:not(.pinned-row) .favicon {
+.tree-root.hide-favicons .tree-row:not(.pinned-row) .favicon-slot {
   display: none;
 }
 
@@ -494,10 +491,10 @@ button:focus-visible {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
-  min-width: 28px;
-  min-height: 28px;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
   padding: 0;
   gap: 0;
 }
@@ -511,10 +508,11 @@ button:focus-visible {
   display: none;
 }
 
+.tree-row.pinned-row .favicon-slot,
 .tree-row.pinned-row .favicon {
   display: block;
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
   border-radius: 3px;
   margin: 0;
 }
@@ -535,10 +533,61 @@ button:focus-visible {
 }
 
 .favicon {
+  display: block;
   width: 16px;
   height: 16px;
   border-radius: 4px;
   object-fit: contain;
+}
+
+.favicon-slot {
+  position: relative;
+  display: block;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.favicon-slot .favicon {
+  visibility: hidden;
+}
+
+.favicon-slot.favicon-loaded .favicon {
+  visibility: visible;
+}
+
+.favicon-fallback {
+  display: none;
+  position: absolute;
+  inset: 0;
+  place-items: center;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.pinned-row .favicon-slot:not(.favicon-loaded) .favicon-fallback {
+  display: grid;
+}
+
+.favicon-fallback-generic::before {
+  content: "";
+  width: 11px;
+  height: 14px;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+}
+
+.favicon-fallback-generic::after {
+  content: "";
+  position: absolute;
+  width: 5px;
+  height: 1px;
+  top: 7px;
+  background: currentColor;
+  box-shadow: 0 3px 0 currentColor;
 }
 
 .title-wrap {

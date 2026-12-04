@@ -36,6 +36,7 @@ import {
 } from "./groupDropModel.js";
 import { orderedExistingGroups as orderedExistingGroupsModel } from "./groupOptionsModel.js";
 import { sendOrThrow } from "./messaging.js";
+import { createFavicon, updateFavicon } from "./faviconView.js";
 import {
   buildVisibilityMap,
   shouldRenderNode
@@ -44,10 +45,7 @@ import {
   groupTabIds as groupTabIdsModel,
   rootBuckets as rootBucketsModel
 } from "./rootBucketsModel.js";
-import {
-  normalizedDepth as normalizedDepthModel,
-  safeFaviconUrl as safeFaviconUrlModel
-} from "./rowPresentationModel.js";
+import { normalizedDepth as normalizedDepthModel } from "./rowPresentationModel.js";
 import { buildRootDropPayload as buildRootDropPayloadModel } from "./rootDropModel.js";
 import {
   pruneSelection as pruneSelectionState,
@@ -2347,21 +2345,7 @@ function createNodeRow(tree, node, options = {}) {
   twisty.setAttribute("aria-label", t("toggleChildren", [], "Toggle children"));
   twisty.dataset.action = "toggle-collapse";
 
-  const favicon = document.createElement("img");
-  favicon.className = "favicon";
-  favicon.alt = "";
-  const shouldShowFavicon = node.pinned || state.settings?.showFavicons;
-  const rawUrl = shouldShowFavicon ? node.favIconUrl || "" : "";
-  const safeUrl = rawUrl && !rawUrl.startsWith("chrome://") && !rawUrl.startsWith("chrome-extension://")
-    ? rawUrl : "";
-  favicon.src = safeUrl;
-  favicon.style.visibility = safeUrl ? "visible" : "hidden";
-  if (safeUrl) {
-    favicon.addEventListener("error", () => {
-      favicon.style.visibility = "hidden";
-      favicon.removeAttribute("src");
-    }, { once: true });
-  }
+  const favicon = createFavicon(node, { showFavicons: state.settings?.showFavicons });
 
   const titleWrap = document.createElement("div");
   titleWrap.className = "title-wrap";
@@ -2563,10 +2547,6 @@ function rootBuckets(tree) {
   return rootBucketsModel(tree, { showGroupHeaders: !!state.settings?.showGroupHeaders });
 }
 
-function safeFaviconUrl(node) {
-  return safeFaviconUrlModel(node, { showFavicons: state.settings?.showFavicons });
-}
-
 function patchNodeRow(row, tree, node, options = {}) {
   const { showGroupBadge = true, depth = 1, siblingIndex = null, siblingCount = null } = options;
   const visualDepth = normalizedDepth(depth);
@@ -2598,19 +2578,9 @@ function patchNodeRow(row, tree, node, options = {}) {
     }
   }
 
-  const favicon = row.querySelector(".favicon");
+  const favicon = row.querySelector(".favicon-slot");
   if (favicon) {
-    const safeUrl = safeFaviconUrl(node);
-    if (favicon.getAttribute("src") !== safeUrl) {
-      favicon.src = safeUrl;
-      favicon.style.visibility = safeUrl ? "visible" : "hidden";
-      if (safeUrl) {
-        favicon.addEventListener("error", () => {
-          favicon.style.visibility = "hidden";
-          favicon.removeAttribute("src");
-        }, { once: true });
-      }
-    }
+    updateFavicon(favicon, node, { showFavicons: state.settings?.showFavicons });
   }
 
   const title = row.querySelector(".title");

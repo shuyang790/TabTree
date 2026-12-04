@@ -11,6 +11,8 @@ export const test = base.extend({
     const userDataDir = mkdtempSync(path.join(os.tmpdir(), "tabtree-pw-"));
 
     const context = await chromium.launchPersistentContext(userDataDir, {
+      // Use Chromium's full headless mode, which supports extensions.
+      channel: "chromium",
       headless: process.env.PW_HEADLESS === "1",
       args: [
         `--disable-extensions-except=${EXTENSION_PATH}`,
