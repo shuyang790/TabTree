@@ -2,12 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  buildSyncSnapshot,
   buildTreeFromTabs,
   createEmptyWindowTree,
   ensureValidTree,
   getDescendantNodeIds,
-  inferTreeFromSyncSnapshot,
   moveNode,
   normalizeGroupedTabParents,
   normalizeTreeToTabOrder,
@@ -788,142 +786,4 @@ test("normalizeUrl strips hash and trailing slash while preserving query", () =>
   );
   assert.equal(normalizeUrl("not-a-url"), "not-a-url");
   assert.equal(normalizeUrl(""), "");
-});
-
-test("buildSyncSnapshot enforces window/node/url limits", () => {
-  const windowA = createEmptyWindowTree(1);
-  const windowB = createEmptyWindowTree(2);
-  const windowC = createEmptyWindowTree(3);
-
-  windowA.updatedAt = 100;
-  windowB.updatedAt = 300;
-  windowC.updatedAt = 200;
-
-  windowB.nodes[nodeIdFromTabId(20)] = {
-    nodeId: nodeIdFromTabId(20),
-    tabId: 20,
-    parentNodeId: null,
-    childNodeIds: [nodeIdFromTabId(21), nodeIdFromTabId(22)],
-    collapsed: false,
-    lastKnownUrl: "https://example.com/super-long-root-url"
-  };
-  windowB.nodes[nodeIdFromTabId(21)] = {
-    nodeId: nodeIdFromTabId(21),
-    tabId: 21,
-    parentNodeId: nodeIdFromTabId(20),
-    childNodeIds: [],
-    collapsed: true,
-    lastKnownUrl: "https://example.com/child-one"
-  };
-  windowB.nodes[nodeIdFromTabId(22)] = {
-    nodeId: nodeIdFromTabId(22),
-    tabId: 22,
-    parentNodeId: nodeIdFromTabId(20),
-    childNodeIds: [],
-    collapsed: false,
-    lastKnownUrl: "https://example.com/child-two"
-  };
-  windowB.rootNodeIds = [nodeIdFromTabId(20)];
-
-  const snapshot = buildSyncSnapshot(
-    { 1: windowA, 2: windowB, 3: windowC },
-    { maxWindows: 2, maxNodesPerWindow: 2, maxUrlLength: 20 }
-  );
-
-  assert.equal(snapshot.windows.length, 2);
-  assert.deepEqual(snapshot.windows.map((entry) => entry.w), ["2", "3"]);
-  assert.equal(snapshot.windows[0].n.length, 2);
-  assert.ok(snapshot.windows[0].n[0].u.length <= 20);
-  assert.equal(snapshot.windows[0].n[1].c, 1);
-});
-
-test("inferTreeFromSyncSnapshot returns null for missing window snapshot", () => {
-  const tabs = [tab({ id: 1, url: "https://example.com/a" })];
-  const inferred = inferTreeFromSyncSnapshot(99, tabs, {
-    windows: [{ w: "1", n: [{ u: "https://example.com/a", p: "", c: 0 }] }]
-  });
-  assert.equal(inferred, null);
-});
-
-test("inferTreeFromSyncSnapshot reconstructs parent-child from snapshot urls", () => {
-  const tabs = [
-    tab({ id: 1, index: 0, url: "https://example.com/root" }),
-    tab({ id: 2, index: 1, url: "https://example.com/child" })
-  ];
-
-  const inferred = inferTreeFromSyncSnapshot(7, tabs, {
-    windows: [
-      {
-        w: "7",
-        n: [
-          { u: "https://example.com/root", p: "", c: 0 },
-          { u: "https://example.com/child", p: "https://example.com/root", c: 1 }
-        ]
-      }
-    ]
-  });
-
-  assert.ok(inferred);
-  assert.equal(inferred.nodes[nodeIdFromTabId(2)].parentNodeId, nodeIdFromTabId(1));
-});
-
-for (const version of [1, 2]) {
-  test(`sync v${version} recovery never matches duplicate tabs to synthetic parents`, () => {
-    const tabs = [
-      tab({ id: 1, index: 0, url: "https://restore.test/shared" }),
-      tab({ id: 2, index: 1, url: "https://restore.test/child" }),
-      tab({ id: 3, index: 2, url: "https://restore.test/shared" })
-    ];
-    let tree = moveNode(buildTreeFromTabs(tabs), "tab:2", "tab:1");
-    tree = toggleNodeCollapsed(tree, "tab:3");
-    const snapshot = buildSyncSnapshot({ 1: tree }, { maxWindows: 3, maxNodesPerWindow: 80, maxUrlLength: 220 });
-    if (version === 1) {
-      snapshot.v = 1;
-      snapshot.windows[0].n = snapshot.windows[0].n.map(({ u, p, c }) => ({ u, p, c }));
-    }
-
-    const restored = inferTreeFromSyncSnapshot(1, tabs, snapshot);
-
-    assert.equal(restored.nodes["tab:2"].parentNodeId, "tab:1");
-    assert.equal(restored.nodes["tab:3"].collapsed, true);
-    assert.deepEqual(restored.rootNodeIds, ["tab:1", "tab:3"]);
-  });
-}
-
-test("sync v2 preserves exact long URLs, parent indices, and pinned identity", () => {
-  const longUrl = `https://restore.test/${"segment".repeat(50)}`;
-  const tabs = [
-    tab({ id: 1, index: 0, url: longUrl, pinned: true }),
-    tab({ id: 2, index: 1, url: "https://restore.test/child", pinned: true }),
-    tab({ id: 3, index: 2, url: longUrl })
-  ];
-  let tree = moveNode(buildTreeFromTabs(tabs), "tab:2", "tab:1");
-  tree = toggleNodeCollapsed(tree, "tab:1");
-  const snapshot = buildSyncSnapshot({ 1: tree }, { maxWindows: 3, maxNodesPerWindow: 80, maxUrlLength: 220 });
-  assert.equal(snapshot.v, 2);
-  assert.equal(snapshot.windows[0].n[0].u.length, 220);
-  assert.equal(snapshot.windows[0].n[0].f, longUrl);
-  assert.equal(snapshot.windows[0].n[1].r, 0);
-
-  const restored = inferTreeFromSyncSnapshot(1, tabs, snapshot);
-
-  assert.equal(restored.nodes["tab:1"].collapsed, true);
-  assert.equal(restored.nodes["tab:3"].collapsed, false);
-  assert.equal(restored.nodes["tab:2"].parentNodeId, "tab:1");
-});
-
-test("sync v2 parent indices disambiguate identical-URL ancestors and siblings", () => {
-  const tabs = [
-    tab({ id: 1, index: 0, url: "https://restore.test/shared" }),
-    tab({ id: 2, index: 1, url: "https://restore.test/shared" }),
-    tab({ id: 3, index: 2, url: "https://restore.test/leaf" })
-  ];
-  let tree = moveNode(buildTreeFromTabs(tabs), "tab:2", "tab:1");
-  tree = moveNode(tree, "tab:3", "tab:1");
-  const snapshot = buildSyncSnapshot({ 1: tree }, { maxWindows: 3, maxNodesPerWindow: 80, maxUrlLength: 220 });
-
-  const restored = inferTreeFromSyncSnapshot(1, tabs, snapshot);
-
-  assert.equal(restored.nodes["tab:3"].parentNodeId, "tab:1");
-  assert.deepEqual(restored.nodes["tab:1"].childNodeIds, ["tab:2", "tab:3"]);
 });

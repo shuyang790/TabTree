@@ -31,11 +31,12 @@ test("native storage adapters keep marked private trees only in session storage"
     await store.saveWindowTrees(windows);
     await store.saveLocalSnapshot(windows);
     await store.saveRestoreArchive(windows);
-    await store.saveSyncSnapshot(windows);
 
     const local = await chrome.storage.local.get(null);
     const sync = await chrome.storage.sync.get(null);
     const session = await chrome.storage.session.get(null);
+    const snapshot = await store.loadLocalSnapshot();
+    const archive = await store.loadRestoreArchive();
     const restored = await store.loadWindowTree(privateWindowId);
     const privateChild = restored.nodes[`tab:${privateWindowId * 10 + 2}`];
     await removePrivateWindowTree(privateWindowId);
@@ -44,21 +45,32 @@ test("native storage adapters keep marked private trees only in session storage"
     return {
       privateInLocal: JSON.stringify(local).includes(marker),
       privateInSync: JSON.stringify(sync).includes(marker),
+      regularInSync: JSON.stringify(sync).includes("regular-native-storage"),
+      syncKeys: Object.keys(sync),
       privateInSession: JSON.stringify(session).includes(marker),
       sessionTreeIsPrivate: session[`${PRIVATE_WINDOW_PREFIX}${privateWindowId}`]?.incognito,
       restoredParent: privateChild.parentNodeId,
       expectedParent: `tab:${privateWindowId * 10 + 1}`,
       regularPersisted: !!local[`tree.local.v1.${regularWindowId}`],
+      regularSnapshotParent: snapshot.windows.find((tree) => tree.windowId === regularWindowId)
+        ?.nodes?.[`tab:${regularWindowId * 10 + 2}`]?.parentNodeId,
+      regularArchiveParent: archive.entries.find((entry) => entry.tree.windowId === regularWindowId)
+        ?.tree?.nodes?.[`tab:${regularWindowId * 10 + 2}`]?.parentNodeId,
+      expectedRegularParent: `tab:${regularWindowId * 10 + 1}`,
       privateAfterRemoval: JSON.stringify(sessionAfterRemoval).includes(marker)
     };
   });
 
   expect(result.privateInLocal).toBe(false);
   expect(result.privateInSync).toBe(false);
+  expect(result.regularInSync).toBe(false);
+  expect(result.syncKeys.filter((key) => key !== "settings.v1")).toEqual([]);
   expect(result.privateInSession).toBe(true);
   expect(result.sessionTreeIsPrivate).toBe(true);
   expect(result.restoredParent).toBe(result.expectedParent);
   expect(result.regularPersisted).toBe(true);
+  expect(result.regularSnapshotParent).toBe(result.expectedRegularParent);
+  expect(result.regularArchiveParent).toBe(result.expectedRegularParent);
   expect(result.privateAfterRemoval).toBe(false);
 });
 

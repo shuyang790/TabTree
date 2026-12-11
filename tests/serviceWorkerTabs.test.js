@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { DEFAULT_SETTINGS, LOCAL_WINDOW_PREFIX, SETTINGS_KEY } from "../shared/constants.js";
+import { DEFAULT_SETTINGS, LOCAL_WINDOW_PREFIX, SETTINGS_KEY, SYNC_SNAPSHOT_KEY } from "../shared/constants.js";
 import { buildTreeFromTabs, moveNode, toggleNodeCollapsed } from "../shared/treeModel.js";
 
 function tab(id, overrides = {}) {
@@ -166,6 +166,19 @@ test("worker applies synced settings to its cache and broadcasts without rewriti
   assert.equal((await worker.getState()).settings.indentPx, 26);
   assert.equal(setSpy.mock.callCount(), 1, "the change listener must not create a sync write loop");
   assert.ok(worker.broadcasts.some(({ payload }) => payload?.settings?.indentPx === 26 && payload.windows === undefined));
+});
+
+test("legacy snapshots arriving through Sync are removed while preferences still update", async (t) => {
+  const worker = await workerHarness(t, [tab(1)]);
+  const removeSpy = t.mock.method(worker.chrome.storage.sync, "remove");
+  const settings = { ...DEFAULT_SETTINGS, indentPx: 25 };
+  for (const snapshot of [{ v: 1, windows: [{ n: [{ u: "https://private.example/?token=secret" }] }] }, { v: 2, windows: [] }]) {
+    await worker.chrome.storage.sync.set({ [SETTINGS_KEY]: settings, [SYNC_SNAPSHOT_KEY]: snapshot });
+    await worker.drain();
+    assert.deepEqual(await worker.chrome.storage.sync.get(null), { [SETTINGS_KEY]: settings });
+    assert.equal((await worker.getState()).settings.indentPx, 25);
+  }
+  assert.equal(removeSpy.mock.callCount(), 2, "removal events must not cause a delete loop");
 });
 
 test("local settings patches merge durable changes even before their change notification arrives", async (t) => {

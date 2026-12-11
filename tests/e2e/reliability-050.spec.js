@@ -65,7 +65,13 @@ test("remote settings update the worker and panel, and survive an unrelated loca
     const settings = response.payload.settings;
     // A direct write generates the same storage.onChanged event as a remote
     // Chrome Sync update, without using a signed-in or real browser profile.
-    await chrome.storage.sync.set({ "settings.v1": { ...settings, indentPx: 26 } });
+    await chrome.storage.sync.set({
+      "settings.v1": { ...settings, indentPx: 26 },
+      "tree.sync.snapshot.v1": {
+        v: 1, t: Date.now(),
+        windows: [{ w: "9001", n: [{ u: "https://legacy-sync-private.invalid/first", p: "", c: 0 }] }]
+      }
+    });
     return settings;
   });
 
@@ -73,6 +79,9 @@ test("remote settings update the worker and panel, and survive an unrelated loca
     return (await chrome.runtime.sendMessage({ type: "GET_STATE" })).payload.settings.indentPx;
   })).toBe(26);
   await expect(sidePanelPage.locator('input[name="indentPx"]')).toHaveValue("26");
+  await expect.poll(() => sidePanelPage.evaluate(async () => {
+    return (await chrome.storage.sync.get("tree.sync.snapshot.v1"))["tree.sync.snapshot.v1"] ?? null;
+  })).toBeNull();
 
   const nextShowCloseButton = !original.showCloseButton;
   await sidePanelPage.locator('input[name="showCloseButton"]').setChecked(nextShowCloseButton);
@@ -85,7 +94,13 @@ test("remote settings update the worker and panel, and survive an unrelated loca
   // the panel has rendered the new settings notification.
   const immediateResult = await sidePanelPage.evaluate(async () => {
     const settings = (await chrome.storage.sync.get("settings.v1"))["settings.v1"];
-    await chrome.storage.sync.set({ "settings.v1": { ...settings, indentPx: 27 } });
+    await chrome.storage.sync.set({
+      "settings.v1": { ...settings, indentPx: 27 },
+      "tree.sync.snapshot.v1": {
+        v: 1, t: Date.now(),
+        windows: [{ w: "9002", n: [{ u: "https://legacy-sync-private.invalid/reintroduced", p: "", c: 1 }] }]
+      }
+    });
     const response = await chrome.runtime.sendMessage({
       type: "PATCH_SETTINGS",
       payload: { settingsPatch: { shortcutHintsEnabled: !settings.shortcutHintsEnabled } }
@@ -102,82 +117,7 @@ test("remote settings update the worker and panel, and survive an unrelated loca
   expect(immediateResult.indentPx).toBe(27);
   expect(immediateResult.shortcutHintsEnabled).toBe(immediateResult.expectedShortcutHintsEnabled);
   await expect(sidePanelPage.locator('input[name="indentPx"]')).toHaveValue("27");
-});
-
-test("large sync snapshots fit Chrome's native per-item quota and retain valid parent references", async ({ sidePanelPage }) => {
   await expect.poll(() => sidePanelPage.evaluate(async () => {
-    return !!(await chrome.storage.sync.get("tree.sync.snapshot.v1"))["tree.sync.snapshot.v1"];
-  })).toBe(true);
-
-  const result = await sidePanelPage.evaluate(async () => {
-    const { saveSyncSnapshot } = await import(chrome.runtime.getURL("shared/treeStore.js"));
-    const key = "tree.sync.snapshot.v1";
-    const windows = {};
-    const rawSnapshot = { v: 1, t: Date.now(), windows: [] };
-    for (let windowId = 9001; windowId <= 9003; windowId += 1) {
-      const tree = {
-        windowId,
-        updatedAt: Date.now() - windowId,
-        rootNodeIds: [],
-        nodes: {}
-      };
-      const rootId = `tab:${windowId * 100}`;
-      const rootUrl = `https://example.invalid/${windowId}/${"r".repeat(130)}`;
-      const rawWindow = { w: String(windowId), n: [] };
-      for (let index = 0; index < 80; index += 1) {
-        const nodeId = `tab:${windowId * 100 + index}`;
-        const url = index === 0
-          ? rootUrl
-          : index % 2 === 0
-            ? `https://example.invalid/${windowId}/${index}/${"c".repeat(130)}`
-            : `invalid URL 中文😀<\u2028\u2029/${windowId}/${index}/${"c".repeat(100)}`;
-        tree.nodes[nodeId] = {
-          nodeId,
-          parentNodeId: index === 0 ? null : rootId,
-          childNodeIds: [],
-          lastKnownUrl: url,
-          collapsed: index % 2 === 0
-        };
-        if (index === 0) tree.rootNodeIds.push(nodeId);
-        else tree.nodes[rootId].childNodeIds.push(nodeId);
-        rawWindow.n.push({ u: url, p: index === 0 ? "" : rootUrl, c: index % 2 === 0 ? 1 : 0 });
-      }
-      windows[windowId] = tree;
-      rawSnapshot.windows.push(rawWindow);
-    }
-
-    const previous = (await chrome.storage.sync.get(key))[key];
-    let rawRejected = false;
-    try {
-      await chrome.storage.sync.set({ [key]: rawSnapshot });
-    } catch (error) {
-      rawRejected = /quota/i.test(error.message);
-    }
-    const priorPreserved = JSON.stringify((await chrome.storage.sync.get(key))[key]) === JSON.stringify(previous);
-    const snapshot = await saveSyncSnapshot(windows);
-    const stored = (await chrome.storage.sync.get(key))[key];
-    const bytes = await chrome.storage.sync.getBytesInUse(key);
-    return {
-      rawRejected,
-      priorPreserved,
-      bytes,
-      quota: chrome.storage.sync.QUOTA_BYTES_PER_ITEM,
-      snapshot,
-      stored,
-      nodeCount: snapshot.windows.reduce((count, window) => count + window.n.length, 0),
-      parentReferencesValid: snapshot.windows.every((window) => {
-        const urls = new Set(window.n.map((node) => node.u));
-        return window.n.every((node) => !node.p || urls.has(node.p));
-      })
-    };
-  });
-
-  expect(result.rawRejected).toBe(true);
-  expect(result.priorPreserved).toBe(true);
-  expect(result.quota).toBe(8192);
-  expect(result.bytes).toBeLessThanOrEqual(result.quota);
-  expect(result.stored).toEqual(result.snapshot);
-  expect(result.nodeCount).toBeGreaterThan(1);
-  expect(result.nodeCount).toBeLessThan(240);
-  expect(result.parentReferencesValid).toBe(true);
+    return Object.keys(await chrome.storage.sync.get(null)).sort();
+  })).toEqual(["settings.v1"]);
 });

@@ -10,14 +10,9 @@ import {
   SETTINGS_KEY,
   THEME_PRESET_DARK_KEYS,
   THEME_PRESET_LIGHT_KEYS,
-  SYNC_MAX_NODES_PER_WINDOW,
-  SYNC_MAX_URL_LENGTH,
-  SYNC_MAX_WINDOWS,
   SYNC_SNAPSHOT_KEY
 } from "./constants.js";
-import { buildSyncSnapshot } from "./treeModel.js";
 import { LOCAL_STORAGE_BUDGET_BYTES, planLocalStorage, storageBytes } from "./localStorageBudget.js";
-import { boundSyncSnapshot } from "./syncSnapshotBudget.js";
 import {
   isPrivateTree, loadPrivateWindowTrees, removePrivateWindowTree, savePrivateWindowTrees
 } from "./privateSessionStore.js";
@@ -391,18 +386,6 @@ export async function migrateLocalStorage(windowsState) {
     }
     return updates;
   }, { activeWindowIds, privateWindowIds: privateTrees.map((tree) => tree.windowId) });
-  // Old releases had no privacy marker. Current private window IDs let us
-  // identify and remove their still-recognizable legacy sync hints safely.
-  if (privateTrees.length) {
-    const privateIds = new Set(privateTrees.map((tree) => String(tree.windowId)));
-    const snapshot = await loadSyncSnapshot();
-    if (Array.isArray(snapshot?.windows)) {
-      const windows = snapshot.windows.filter((win) => !privateIds.has(win.w));
-      if (windows.length !== snapshot.windows.length) {
-        await chrome.storage.sync.set({ [SYNC_SNAPSHOT_KEY]: { ...snapshot, windows } });
-      }
-    }
-  }
   const privateError = await privateSave;
   if (privateError) throw privateError;
   return saved;
@@ -414,9 +397,8 @@ export async function removeWindowTree(windowId) {
   await queueLocalWrite((area) => area.remove([key]));
 }
 
-export async function loadSyncSnapshot() {
-  const raw = await chrome.storage.sync.get([SYNC_SNAPSHOT_KEY]);
-  return raw[SYNC_SNAPSHOT_KEY] || null;
+export async function removeLegacySyncSnapshot() {
+  await chrome.storage.sync.remove([SYNC_SNAPSHOT_KEY]);
 }
 
 export async function loadLocalSnapshot() {
@@ -437,17 +419,6 @@ export async function loadRestoreArchive() {
     t: Number.isFinite(archive?.t) ? archive.t : 0,
     entries
   };
-}
-
-export async function saveSyncSnapshot(windowsState) {
-  const regularWindows = Object.fromEntries(Object.entries(windowsState).filter(([, tree]) => !isPrivateTree(tree)));
-  const snapshot = boundSyncSnapshot(buildSyncSnapshot(regularWindows, {
-    maxWindows: SYNC_MAX_WINDOWS,
-    maxNodesPerWindow: SYNC_MAX_NODES_PER_WINDOW,
-    maxUrlLength: SYNC_MAX_URL_LENGTH
-  }));
-  await chrome.storage.sync.set({ [SYNC_SNAPSHOT_KEY]: snapshot });
-  return snapshot;
 }
 
 export async function saveLocalSnapshot(windowsState) {

@@ -99,8 +99,13 @@ Configure all shortcuts at `chrome://extensions/shortcuts`.
 
 ## Settings and Data Sync
 
-- `chrome.storage.sync`: Appearance and behavior settings plus a lightweight metadata snapshot
-- `chrome.storage.local`: Per-window heavy tree state
+- `chrome.storage.sync`: Appearance and behavior preferences only
+- `chrome.storage.local`: Per-window tree state and local recovery history
+
+Regular-window URLs, titles, tree relationships, pinned states, and collapsed
+states stay in local storage. TabTree does not write tab or browsing metadata to Chrome Sync.
+Settings synced from another browser update open panels, and local settings
+edits merge with the latest stored settings.
 
 Local writes have an 8 MiB budget, below Chrome's 10 MiB quota; TabTree does not
 request `unlimitedStorage`. Stored trees omit favicons, which Chrome supplies
@@ -117,12 +122,11 @@ after startup recovery; if its indispensable data cannot fit, the same warning
 appears instead of silently deleting active tree data. The budget covers local
 storage; Chrome Sync has separate quotas.
 
-The lightweight sync snapshot stays within Chrome's 8 KiB per-item limit,
-including the storage key and encoded JSON. When needed, it retains fewer whole
-nodes, prioritizing recently updated windows and keeping parents before children.
-This limits the fallback information synced across browsers; it does not trim
-the complete local trees. Settings synced from another browser update open
-panels, and local settings edits merge with the latest stored settings.
+Older versions stored a lightweight tree snapshot containing URLs in Chrome
+Sync. This version removes that legacy snapshot on upgrade and removes it again
+if it reappears through a sync update. Update TabTree on every device, because
+older versions can keep writing the legacy snapshot. Recovery now uses the
+local trees, snapshots, and restore archive on the current browser.
 
 If you enable **Allow in Incognito**, private window trees are kept only in
 `chrome.storage.session`, excluded from local recovery archives and Chrome Sync,
@@ -136,8 +140,8 @@ archives without privacy markers cannot always be identified safely.
 - Parent-close behavior promotes children when needed.
 - Grouped tabs render as group subtrees with group name and color.
 - Pinned tabs render in a separate horizontal strip.
-- Restore is best-effort based on URL/opener relationships and stored metadata.
-- Cross-device behavior is metadata sync only; tabs are not auto-opened remotely.
+- Restore is best-effort based on URL/opener relationships and locally stored metadata.
+- Cross-device sync covers preferences only; tabs and tree state stay in the current browser.
 
 ## Troubleshooting
 

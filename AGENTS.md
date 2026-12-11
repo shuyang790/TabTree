@@ -46,9 +46,10 @@
 - Keep token updates centralized in `applyThemeFromSettings()`.
 
 ## Storage / Sync
-- Settings in `chrome.storage.sync`.
-- Per-window heavy tree state in `chrome.storage.local`.
-- Lightweight metadata snapshot in sync.
+- Preferences only in `chrome.storage.sync`; do not write tab URLs, titles, or tree metadata there.
+- Per-window tree state and recovery snapshots/archives in `chrome.storage.local`.
+- Private-window tree state in `chrome.storage.session` only.
+- Remove the legacy sync tree snapshot on upgrade and whenever it reappears through sync updates. Older devices must update to stop writing it.
 - Backward compatibility: new settings keys must have defaults in `shared/constants.js`.
 
 ## Change Discipline

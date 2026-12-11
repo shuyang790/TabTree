@@ -3,7 +3,6 @@ import { STORAGE_WRITE_DEBOUNCE_MS } from "../shared/constants.js";
 export function createPersistCoordinator({
   saveWindowTree,
   saveWindowTrees = null,
-  saveSyncSnapshot,
   saveLocalSnapshot = async () => {},
   saveRestoreArchive = async () => {},
   getWindowsState,
@@ -11,7 +10,6 @@ export function createPersistCoordinator({
   onLocalSuccess = () => {},
   isReady = () => true,
   flushDebounceMs = STORAGE_WRITE_DEBOUNCE_MS,
-  snapshotMinIntervalMs = 2000,
   heavySnapshotMinIntervalMs = 30000,
   retryBaseMs = 500,
   retryMaxMs = 4000,
@@ -19,16 +17,14 @@ export function createPersistCoordinator({
   snapshotFailureCooldownMs = 5 * 60 * 1000
 }) {
   const dirtyWindowIds = new Set();
-  let syncSnapshotDirty = false;
-  let heavySnapshotDirty = false;
+  let localSnapshotDirty = false;
   let flushTimer = null;
   let flushInFlight = false;
   let windowRetryDelayMs = retryBaseMs;
   let snapshotRetryDelayMs = retryBaseMs;
   let snapshotFailureCount = 0;
-  let snapshotsPausedUntil = 0;
-  let lastSyncSnapshotAt = 0;
-  let lastHeavySnapshotAt = 0;
+  let snapshotRetryAt = 0;
+  let lastLocalSnapshotAt = 0;
 
   function scheduleFlush(delayMs) {
     if (flushTimer) {
@@ -49,21 +45,14 @@ export function createPersistCoordinator({
   }
 
   function pendingSnapshotWaitMs(now = Date.now()) {
-    if (!syncSnapshotDirty && !heavySnapshotDirty) {
+    if (!localSnapshotDirty) {
       return null;
     }
-    if (snapshotsPausedUntil > now) {
-      return snapshotsPausedUntil - now;
-    }
-
-    const waits = [];
-    if (syncSnapshotDirty) {
-      waits.push(Math.max(0, snapshotMinIntervalMs - (now - lastSyncSnapshotAt)));
-    }
-    if (heavySnapshotDirty) {
-      waits.push(Math.max(0, heavySnapshotMinIntervalMs - (now - lastHeavySnapshotAt)));
-    }
-    return waits.length ? Math.min(...waits) : null;
+    return Math.max(
+      0,
+      snapshotRetryAt - now,
+      heavySnapshotMinIntervalMs - (now - lastLocalSnapshotAt)
+    );
   }
 
   function nextPendingDelayMs() {
@@ -73,75 +62,56 @@ export function createPersistCoordinator({
     return pendingSnapshotWaitMs();
   }
 
-  function handleSnapshotFailure(error, phase) {
-    onError(error, { phase });
+  function scheduleSnapshotFlush(delayMs) {
+    // A backup wait must not postpone canonical changes queued during a write.
+    scheduleFlush(dirtyWindowIds.size > 0 ? Math.min(delayMs, flushDebounceMs) : delayMs);
+  }
+
+  function handleSnapshotFailure(error) {
+    onError(error, { phase: "localSnapshot" });
     snapshotFailureCount += 1;
     if (snapshotFailureCount >= snapshotRetryMaxFailures) {
-      snapshotsPausedUntil = Date.now() + snapshotFailureCooldownMs;
+      snapshotRetryAt = Date.now() + snapshotFailureCooldownMs;
       snapshotFailureCount = 0;
       snapshotRetryDelayMs = retryBaseMs;
-      scheduleFlush(snapshotFailureCooldownMs);
+      scheduleSnapshotFlush(snapshotFailureCooldownMs);
       return;
     }
 
     snapshotRetryDelayMs = Math.min(snapshotRetryDelayMs * 2, retryMaxMs);
-    scheduleFlush(snapshotRetryDelayMs);
+    snapshotRetryAt = Date.now() + snapshotRetryDelayMs;
+    scheduleSnapshotFlush(snapshotRetryDelayMs);
   }
 
   async function flushSnapshots(windowsState, wroteWindows) {
     const now = Date.now();
-    if (!syncSnapshotDirty && !heavySnapshotDirty) {
+    if (!localSnapshotDirty) {
       if (wroteWindows) onLocalSuccess();
       return;
     }
-    if (snapshotsPausedUntil > now) {
+    const waitMs = pendingSnapshotWaitMs(now);
+    if (waitMs > 0) {
       if (wroteWindows) onLocalSuccess();
-      scheduleFlush(snapshotsPausedUntil - now);
+      scheduleSnapshotFlush(waitMs);
       return;
     }
 
-    const syncDue = syncSnapshotDirty && (now - lastSyncSnapshotAt) >= snapshotMinIntervalMs;
-    const heavyDue = heavySnapshotDirty && (now - lastHeavySnapshotAt) >= heavySnapshotMinIntervalMs;
-    if (!syncDue && !heavyDue) {
-      if (wroteWindows) onLocalSuccess();
-      const waitMs = pendingSnapshotWaitMs(now);
-      if (Number.isFinite(waitMs)) {
-        scheduleFlush(waitMs);
-      }
-      return;
-    }
-
-    const errors = [];
-    if (heavyDue) {
-      try {
-        await saveLocalSnapshot(windowsState);
-        await saveRestoreArchive(windowsState);
-        heavySnapshotDirty = false;
-        lastHeavySnapshotAt = Date.now();
-      } catch (error) {
-        errors.push({ error, phase: "localSnapshot" });
-      }
-    }
-
-    if ((wroteWindows || heavyDue) && !errors.length) onLocalSuccess();
-
-    if (syncDue) {
-      try {
-        await saveSyncSnapshot(windowsState);
-        syncSnapshotDirty = false;
-        lastSyncSnapshotAt = Date.now();
-      } catch (error) {
-        errors.push({ error, phase: "syncSnapshot" });
-      }
-    }
-
-    if (errors.length) {
-      handleSnapshotFailure(errors[0].error, errors[0].phase);
+    // New changes arriving during either write must remain pending for the next snapshot.
+    localSnapshotDirty = false;
+    try {
+      await saveLocalSnapshot(windowsState);
+      await saveRestoreArchive(windowsState);
+      lastLocalSnapshotAt = Date.now();
+    } catch (error) {
+      localSnapshotDirty = true;
+      handleSnapshotFailure(error);
       return;
     }
 
     snapshotFailureCount = 0;
     snapshotRetryDelayMs = retryBaseMs;
+    snapshotRetryAt = 0;
+    onLocalSuccess();
   }
 
   async function flushPending() {
@@ -196,21 +166,18 @@ export function createPersistCoordinator({
     if (Number.isInteger(windowId)) {
       dirtyWindowIds.add(windowId);
     }
-    syncSnapshotDirty = true;
-    heavySnapshotDirty = true;
+    localSnapshotDirty = true;
     scheduleFlush(flushDebounceMs);
   }
 
   function markSnapshotDirty() {
-    syncSnapshotDirty = true;
-    heavySnapshotDirty = true;
+    localSnapshotDirty = true;
     scheduleFlush(flushDebounceMs);
   }
 
   function forgetWindow(windowId) {
     dirtyWindowIds.delete(windowId);
-    syncSnapshotDirty = true;
-    heavySnapshotDirty = true;
+    localSnapshotDirty = true;
     scheduleFlush(flushDebounceMs);
   }
 
@@ -220,8 +187,7 @@ export function createPersistCoordinator({
       flushTimer = null;
     }
     dirtyWindowIds.clear();
-    syncSnapshotDirty = false;
-    heavySnapshotDirty = false;
+    localSnapshotDirty = false;
   }
 
   return {

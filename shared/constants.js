@@ -1,12 +1,10 @@
 export const SETTINGS_KEY = "settings.v1";
+// Retained only to remove tab metadata synced by older releases.
 export const SYNC_SNAPSHOT_KEY = "tree.sync.snapshot.v1";
 export const LOCAL_WINDOW_PREFIX = "tree.local.v1.";
 export const LOCAL_SNAPSHOT_KEY = "tree.local.snapshot.v1";
 export const LOCAL_RESTORE_ARCHIVE_KEY = "tree.local.restore.archive.v1";
 export const STORAGE_WRITE_DEBOUNCE_MS = 400;
-export const SYNC_MAX_WINDOWS = 3;
-export const SYNC_MAX_NODES_PER_WINDOW = 80;
-export const SYNC_MAX_URL_LENGTH = 220;
 export const LOCAL_ARCHIVE_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 export const LOCAL_ARCHIVE_MAX_TREES = 50;
 

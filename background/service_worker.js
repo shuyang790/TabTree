@@ -4,13 +4,13 @@ import {
   LOCAL_SNAPSHOT_KEY,
   MESSAGE_TYPES,
   SETTINGS_KEY,
+  SYNC_SNAPSHOT_KEY,
   TREE_ACTIONS
 } from "../shared/constants.js";
 import {
   buildTreeFromTabs,
   createEmptyWindowTree,
   getDescendantNodeIds,
-  inferTreeFromSyncSnapshot,
   moveNode,
   normalizeGroupedTabParents,
   normalizeTreeToTabOrder,
@@ -43,18 +43,18 @@ import {
   loadLocalSnapshot,
   loadRestoreArchive,
   loadSettings,
-  loadSyncSnapshot,
   loadWindowTree,
   migrateLocalStorage,
+  removeLegacySyncSnapshot,
   saveLocalSnapshot,
   saveRestoreArchive,
   saveSettings,
-  saveSyncSnapshot,
   saveWindowTree,
   saveWindowTrees
 } from "../shared/treeStore.js";
 import { createPersistCoordinator } from "./persistence.js";
 import { createInitCoordinator } from "./initCoordinator.js";
+import { createLegacySyncCleanup } from "./legacySyncCleanup.js";
 import { createWindowMutationQueue } from "./mutationQueue.js";
 import { createWindowOrderSyncCoordinator } from "./orderSyncCoordinator.js";
 import { createActionError, toActionErrorPayload } from "./actionError.js";
@@ -72,7 +72,6 @@ const state = {
   localSnapshot: null,
   restoreArchive: null,
   restoreArchiveIds: {},
-  syncSnapshot: null,
   startupRestoreTrees: [],
   privateWindowIds: new Set(),
   persistenceError: null,
@@ -107,14 +106,18 @@ const persistCoordinator = createPersistCoordinator({
   saveRestoreArchive: async (windowsState) => {
     state.restoreArchive = await saveRestoreArchive(windowsState, state.restoreArchiveIds);
   },
-  saveSyncSnapshot,
   getWindowsState: () => state.windows,
   isReady: () => state.initialized,
   onLocalSuccess: () => setPersistenceError(null),
-  onError: (error, { phase }) => {
+  onError: (error) => {
     console.warn("TabTree persistence flush failed", error);
-    if (phase !== "syncSnapshot") setPersistenceError(error);
+    setPersistenceError(error);
   }
+});
+
+const legacySyncCleanup = createLegacySyncCleanup({
+  removeSnapshot: removeLegacySyncSnapshot,
+  onError: (error) => logUnexpectedFailure("sync.cleanup", error)
 });
 
 const mutationQueue = createWindowMutationQueue({
@@ -1198,13 +1201,8 @@ async function hydrateWindow(windowId, tabs, options = {}) {
       tree = buildTreeFromTabs(tabs, previous);
       source = "previous";
     } else {
-      tree = incognito ? null : inferTreeFromSyncSnapshot(windowId, tabs, state.syncSnapshot);
-      if (tree) {
-        source = "sync";
-      } else {
-        tree = buildTreeFromTabs(tabs);
-        source = "flat";
-      }
+      tree = buildTreeFromTabs(tabs);
+      source = "flat";
     }
   } else {
     tree = createEmptyWindowTree(windowId);
@@ -1348,8 +1346,8 @@ async function hydrateAllWindows(windows, previousTrees = []) {
 const ensureInitialized = createInitCoordinator({
   isInitialized: () => state.initialized,
   initialize: async () => {
+    void legacySyncCleanup.requestCleanup();
     state.settings = await loadSettings();
-    state.syncSnapshot = await loadSyncSnapshot();
     const windows = await chrome.windows.getAll({ populate: true });
     state.privateWindowIds = new Set(windows.filter((win) => win.incognito || win.tabs?.some((tab) => tab.incognito)).map((win) => win.id));
     await prunePrivateWindowTrees([...state.privateWindowIds]);
@@ -2435,9 +2433,12 @@ chrome.runtime.onSuspend.addListener(() => {
 });
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName !== "sync" || !Object.hasOwn(changes, SETTINGS_KEY)) {
-    return;
+  if (areaName !== "sync") return;
+  // Old installations or delayed Sync delivery can reintroduce this key.
+  if (changes[SYNC_SNAPSHOT_KEY]?.newValue !== undefined) {
+    void legacySyncCleanup.requestCleanup();
   }
+  if (!Object.hasOwn(changes, SETTINGS_KEY)) return;
   queueMutationFireAndForget(null, async () => {
     await ensureInitialized();
     // Read the latest durable value instead of replaying an event's newValue:

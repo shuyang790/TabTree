@@ -4,7 +4,7 @@ import { buildTreeFromTabs, moveNode, removeNodePromoteChildren } from "../share
 import { LOCAL_WINDOW_PREFIX, LOCAL_SNAPSHOT_KEY, LOCAL_RESTORE_ARCHIVE_KEY, SYNC_SNAPSHOT_KEY } from "../shared/constants.js";
 import {
   loadAllWindowTrees, loadWindowTree, migrateLocalStorage, removeWindowTree,
-  saveWindowTree, saveWindowTrees, saveLocalSnapshot, saveRestoreArchive, saveSyncSnapshot
+  saveWindowTree, saveWindowTrees, saveLocalSnapshot, saveRestoreArchive, removeLegacySyncSnapshot
 } from "../shared/treeStore.js";
 import {
   PRIVATE_WINDOW_PREFIX, isPrivateTree, loadPrivateWindowTrees,
@@ -43,9 +43,9 @@ test("private trees survive worker reload reads in session, absent from all pers
   await saveWindowTrees(windows);
   await saveLocalSnapshot(windows);
   await saveRestoreArchive(windows);
-  await saveSyncSnapshot(windows);
   assert.equal(JSON.stringify(data.local).includes("private-marker"), false);
   assert.equal(JSON.stringify(data.sync).includes("private-marker"), false);
+  assert.deepEqual(data.sync, {}, "regular and private trees both stay out of Sync");
   assert.ok(JSON.stringify(data.session).includes("private-marker"));
   assert.ok(data.local[`${LOCAL_WINDOW_PREFIX}1`]);
   assert.equal(data.local[`${LOCAL_WINDOW_PREFIX}2`], undefined);
@@ -80,6 +80,7 @@ test("migration removes recognizable legacy private copies while preserving regu
     sync: { [SYNC_SNAPSHOT_KEY]: { v: 1, windows: [{ w: "1", n: [] }, { w: "2", n: [{ u: "private-marker" }] }] } }
   });
   await migrateLocalStorage({ 1: regular, 2: privateTree });
+  await removeLegacySyncSnapshot();
   assert.equal(JSON.stringify(data.local).includes("private-marker"), false);
   assert.equal(JSON.stringify(data.sync).includes("private-marker"), false);
   assert.ok(data.local[`${LOCAL_WINDOW_PREFIX}1`]);
